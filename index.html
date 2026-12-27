@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heading out</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Heading out">
+<meta name="theme-color" content="#ffd23f">
+<style>
+:root{color-scheme:light dark;--sky:#ffd23f;--skyink:#1d2433;--bg:light-dark(#fff,#11151f);--ink:light-dark(#1d2433,#f2f4f8);--soft:light-dark(#596275,#a9b2c4);--rule:light-dark(#dfe3ea,#2c3445);--good:light-dark(#17663c,#7fdca6);--bad:light-dark(#b3261e,#ff9d94)}
+body.wet{--sky:#1f4fa3;--skyink:#fff}
+body.maybe{--sky:#b9d3ee}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.in{max-width:560px;margin:auto;padding:20px}
+h1,h2,p{margin:0}h2{font-size:20px;margin-bottom:4px}
+header{background:var(--sky);color:var(--skyink)}
+.top{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:12px;align-items:center}
+#temp{font-size:76px;font-weight:700;line-height:1;letter-spacing:-.04em}
+#umb{width:128px;height:128px}
+body:not([class]) #umb{visibility:hidden}body:not([class]){--sky:#dfe5ee}
+#umb .no{display:none}body.dry #umb .no{display:block}
+#verdict{font-size:26px;line-height:1.15;margin-top:18px}
+#bars{display:flex;gap:3px;align-items:flex-end;height:84px;margin-top:18px}
+#bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;font-size:13px;text-align:center}
+#bars i{display:block;background:currentColor;border-radius:3px 3px 0 0;min-height:2px}
+#bars span{height:20px;white-space:nowrap}
+.line{display:grid;grid-template-columns:10px minmax(0,1fr);gap:14px;padding:14px 0;border-bottom:1px solid var(--rule)}
+.line>i{border-radius:5px}.line b{display:block}.line p{font-size:15px;color:var(--soft);margin-top:4px}
+.good{color:var(--good)}.bad{color:var(--bad)}.soft{color:var(--soft)}
+section{margin-bottom:28px}
+a.btn,button{display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:10px;border-radius:12px;font-family:inherit;font-size:17px;font-weight:600;text-decoration:none;border:1px solid var(--rule);background:none;color:var(--ink);cursor:pointer}
+a.main{background:light-dark(#1d2433,#f2f4f8);color:light-dark(#fff,#11151f)}
+:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+footer{font-size:13px;color:var(--soft);margin-top:16px}footer a{color:inherit}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <div class="top">
+    <div><p id="place">Finding your location…</p><p id="temp">–</p><p id="cond">Loading weather…</p></div>
+    <svg id="umb" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 62a48 48 0 0 1 96 0q-8-9-16 0-8-9-16 0-8-9-16 0-8-9-16 0-8-9-16 0-8-9-16 0Z" fill="currentColor" fill-opacity=".2"/>
+      <path d="M60 14V6M60 60v40a9 9 0 0 0 18 0"/>
+      <path class="no" d="M16 106 104 18" stroke-width="8"/>
+    </svg>
+  </div>
+  <h1 id="verdict" aria-live="polite">Checking for rain…</h1>
+  <p id="why"></p>
+  <div id="bars" role="img" aria-label="Chance of rain by hour"></div>
+</div></header>
+<main class="in">
+  <section><h2>Tube</h2><div id="tube"><p class="soft">Loading line status…</p></div><p id="tubenote" class="soft"></p></section>
+  <section><h2>Tulse Hill to Farringdon</h2><p class="soft">Thameslink. Opens live departures, delays and cancellations.</p>
+    <a class="btn main" href="https://www.realtimetrains.co.uk/search/simple/gb-nr:TUH/to/gb-nr:ZFD">See next trains</a>
+    <a class="btn" href="https://www.nationalrail.co.uk/live-trains/">National Rail live trains</a></section>
+  <button id="refresh" type="button">Refresh</button>
+  <footer>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Powered by TfL Open Data.</footer>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+// Used when location is refused or unavailable
+const HOME={lat:51.4398,lon:-0.1050,name:'Tulse Hill (location unavailable)'};
+const LINES=[{id:'victoria',name:'Victoria',colour:'#0098d4'},{id:'northern',name:'Northern',colour:'light-dark(#000,#fff)'}];
+// Umbrella rules: chance of rain (%) in any remaining hour today
+const TAKE=50, MAYBE=25;
+
+const sky=c=>c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Thunderstorms';
+const clock=()=>new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+async function get(url){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+  try{const r=await fetch(url,{signal:c.signal,cache:'no-store'});if(!r.ok)throw Error(r.status);return await r.json()}finally{clearTimeout(t)}
+}
+const locate=()=>new Promise(done=>{
+  if(!navigator.geolocation)return done(HOME);
+  const t=setTimeout(()=>done(HOME),15000);
+  navigator.geolocation.getCurrentPosition(p=>{clearTimeout(t);done({lat:p.coords.latitude,lon:p.coords.longitude,name:'Your location'})},()=>{clearTimeout(t);done(HOME)},{timeout:10000,maximumAge:600000});
+});
+let haveWeather=false,haveTube=false;
+
+async function weather(){
+  try{
+    const p=await locate();
+    const d=await get(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_days=1&timezone=auto`);
+    const now=d.current.time.slice(0,13);
+    const hrs=d.hourly.time.map((t,i)=>({t,p:d.hourly.precipitation_probability[i]})).filter(h=>h.t.slice(0,13)>=now&&h.p!=null);
+    if(!hrs.length)throw Error('no forecast');
+    const code=d.current.weather_code, wetNow=code>=51;
+    const peak=hrs.reduce((a,b)=>b.p>a.p?b:a);
+    const state=wetNow||peak.p>=TAKE?'wet':peak.p>=MAYBE?'maybe':'dry';
+    document.body.className=state;
+    document.querySelector('meta[name=theme-color]').content={wet:'#1f4fa3',maybe:'#b9d3ee',dry:'#ffd23f'}[state];
+    $('place').textContent=`${p.name}, ${clock()}`;
+    $('temp').textContent=Math.round(d.current.temperature_2m)+'°';
+    $('cond').textContent=`${sky(code)}, feels like ${Math.round(d.current.apparent_temperature)}°`;
+    $('verdict').textContent={wet:'Take an umbrella',maybe:'Maybe pack an umbrella',dry:'No umbrella needed'}[state];
+    $('why').textContent=(wetNow?'It’s wet out now. ':'')+(peak.p?`Chance of rain peaks at ${peak.p}% around ${peak.t.slice(11,16)}.`:'No rain forecast for the rest of today.');
+    const step=Math.ceil(hrs.length/6);
+    $('bars').replaceChildren(...hrs.map((h,i)=>{
+      const b=document.createElement('div'),f=document.createElement('i'),s=document.createElement('span');
+      f.style.height=h.p*.6+'px';s.textContent=i%step?'':h.t.slice(11,13);b.append(f,s);return b}));
+    $('bars').setAttribute('aria-label','Chance of rain by hour: '+hrs.map(h=>`${h.t.slice(11,16)} ${h.p}%`).join(', '));
+    haveWeather=true;
+  }catch(e){
+    if(haveWeather){$('place').textContent=$('place').textContent.replace(' (not updated)','')+' (not updated)'}
+    else{$('place').textContent='';$('cond').textContent='Weather unavailable';$('verdict').textContent='Couldn’t check for rain';$('why').textContent='Check your connection, then tap Refresh.'}
+  }
+}
+
+async function tube(){
+  try{
+    const d=await get('https://api.tfl.gov.uk/Line/'+LINES.map(l=>l.id).join(',')+'/Status');
+    $('tube').replaceChildren(...LINES.map(l=>{
+      const st=d.find(x=>x.id===l.id)?.lineStatuses||[];
+      const ok=st.length&&st.every(s=>s.statusSeverity===10||s.statusSeverity===18);
+      const row=document.createElement('div'),bar=document.createElement('i'),box=document.createElement('div'),b=document.createElement('b'),s=document.createElement('span');
+      row.className='line';bar.style.background=l.colour;b.textContent=l.name;
+      s.textContent=[...new Set(st.map(x=>x.statusSeverityDescription))].join(', ')||'Status unavailable';
+      s.className=ok?'good':st.length?'bad':'soft';box.append(b,s);
+      for(const r of new Set(st.map(x=>x.reason).filter(Boolean))){const p=document.createElement('p');p.textContent=r;box.append(p)}
+      row.append(bar,box);return row}));
+    $('tubenote').textContent='Updated '+clock();haveTube=true;
+  }catch(e){
+    if(haveTube)$('tubenote').textContent=$('tubenote').textContent.replace(/^Updated/,'Couldn’t refresh. Last updated');
+    else $('tube').textContent='Couldn’t load line status. Check your connection, then tap Refresh.';
+  }
+}
+let busy=false;
+async function refresh(){
+  if(busy)return;busy=true;$('refresh').textContent='Refreshing…';
+  await Promise.all([weather(),tube()]);
+  busy=false;$('refresh').textContent='Refresh';
+}
+$('refresh').addEventListener('click',refresh);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+setInterval(()=>{if(!document.hidden)refresh()},120000);
+refresh();
+}
+</script>
+</body>
+</html>
