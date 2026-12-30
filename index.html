@@ -23,9 +23,10 @@ header{background:var(--sky);color:var(--skyink)}
 body:not([class]) #umb{visibility:hidden}body:not([class]){--sky:#dfe5ee}
 #umb .no{display:none}body.dry #umb .no{display:block}
 #verdict{font-size:26px;line-height:1.15;margin-top:18px}
-#bars{display:flex;gap:3px;align-items:flex-end;height:84px;margin-top:18px}
+#bars{display:flex;gap:3px;align-items:flex-end;height:84px;margin-top:0}
 #bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;font-size:13px;text-align:center}
-#bars i{display:block;background:currentColor;border-radius:3px 3px 0 0;min-height:2px}
+#bars i{display:block;height:60px;border-radius:3px}
+#cap{font-size:14px;margin-top:16px}#cap:empty{display:none}
 #bars span{height:20px;white-space:nowrap}
 .line{display:grid;grid-template-columns:10px minmax(0,1fr);gap:14px;padding:14px 0;border-bottom:1px solid var(--rule)}
 .line>i{border-radius:5px}.line b{display:block}.line p{font-size:15px;color:var(--soft);margin-top:4px}
@@ -49,6 +50,7 @@ footer{font-size:13px;color:var(--soft);margin-top:16px}footer a{color:inherit}
   </div>
   <h1 id="verdict" aria-live="polite">Checking for rain…</h1>
   <p id="why"></p>
+  <p id="cap"></p>
   <div id="bars" role="img" aria-label="Chance of rain by hour"></div>
 </div></header>
 <main class="in">
@@ -70,6 +72,8 @@ const HOME={lat:51.4398,lon:-0.1050,name:'Tulse Hill (location unavailable)'};
 const LINES=[{id:'victoria',name:'Victoria',colour:'#0098d4'},{id:'northern',name:'Northern',colour:'light-dark(#000,#fff)'}];
 // Umbrella rules: chance of rain (%) in any remaining hour today
 const TAKE=50, MAYBE=25;
+// ...or total rain (mm) forecast for the rest of today
+const TAKE_MM=1, MAYBE_MM=0.2;
 
 const sky=c=>c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Thunderstorms';
 const clock=()=>new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
@@ -87,24 +91,27 @@ let haveWeather=false,haveTube=false;
 async function weather(){
   try{
     const p=await locate();
-    const d=await get(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_days=1&timezone=auto`);
+    const d=await get(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability,precipitation&forecast_days=2&timezone=auto`);
     const now=d.current.time.slice(0,13);
-    const hrs=d.hourly.time.map((t,i)=>({t,p:d.hourly.precipitation_probability[i]})).filter(h=>h.t.slice(0,13)>=now&&h.p!=null);
+    // Open-Meteo values cover the hour BEFORE each timestamp, so 14:00-15:00 is stored at 15:00
+    const H=d.hourly,hrs=H.time.map((t,i)=>({t,p:H.precipitation_probability[i+1],mm:H.precipitation[i+1]??0})).filter(h=>h.t.slice(0,13)>=now&&h.t.slice(0,10)===now.slice(0,10)&&h.p!=null);
     if(!hrs.length)throw Error('no forecast');
     const code=d.current.weather_code, wetNow=code>=51;
     const peak=hrs.reduce((a,b)=>b.p>a.p?b:a);
-    const state=wetNow||peak.p>=TAKE?'wet':peak.p>=MAYBE?'maybe':'dry';
+    const total=hrs.reduce((a,h)=>a+h.mm,0),heavy=hrs.reduce((a,b)=>b.mm>a.mm?b:a);
+    const state=wetNow||peak.p>=TAKE||total>=TAKE_MM?'wet':peak.p>=MAYBE||total>=MAYBE_MM?'maybe':'dry';
     document.body.className=state;
     document.querySelector('meta[name=theme-color]').content={wet:'#1f4fa3',maybe:'#b9d3ee',dry:'#ffd23f'}[state];
     $('place').textContent=`${p.name}, ${clock()}`;
     $('temp').textContent=Math.round(d.current.temperature_2m)+'°';
     $('cond').textContent=`${sky(code)}, feels like ${Math.round(d.current.apparent_temperature)}°`;
     $('verdict').textContent={wet:'Take an umbrella',maybe:'Maybe pack an umbrella',dry:'No umbrella needed'}[state];
-    $('why').textContent=(wetNow?'It’s wet out now. ':'')+(peak.p?`Chance of rain peaks at ${peak.p}% around ${peak.t.slice(11,16)}.`:'No rain forecast for the rest of today.');
+    $('why').textContent=(wetNow?'It’s wet out now. ':'')+(total>=.1?`About ${total.toFixed(1)} mm expected by midnight, heaviest from ${heavy.t.slice(11,16)}. `:'No measurable rain forecast for the rest of today. ')+(peak.p?`Highest chance is ${peak.p}%, from ${peak.t.slice(11,16)}.`:'');
     const step=Math.ceil(hrs.length/6);
     $('bars').replaceChildren(...hrs.map((h,i)=>{
       const b=document.createElement('div'),f=document.createElement('i'),s=document.createElement('span');
-      f.style.height=h.p*.6+'px';s.textContent=i%step?'':h.t.slice(11,13);b.append(f,s);return b}));
+      f.style.background=`linear-gradient(to top,currentColor ${h.p}%,color-mix(in srgb,currentColor 18%,transparent) ${h.p}%)`;s.textContent=i%step?'':h.t.slice(11,13);b.append(f,s);return b}));
+    $('cap').textContent='Chance of rain each hour (full bar = 100%)';
     $('bars').setAttribute('aria-label','Chance of rain by hour: '+hrs.map(h=>`${h.t.slice(11,16)} ${h.p}%`).join(', '));
     haveWeather=true;
   }catch(e){
